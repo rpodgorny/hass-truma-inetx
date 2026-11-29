@@ -123,6 +123,18 @@ async def test_a_negative_ack_is_not_success() -> None:
     assert not await client.send(b"payload"), "a refused frame was reported as sent"
 
 
+
+def _parsed(data):
+    """A parse result carrying every field ``_handle_data`` reads.
+
+    A two-key fake was enough while the frame's own fields were unused, and it
+    stops being enough the moment the debug line names them -- the assertion
+    then compares a dict the product never builds.
+    """
+    return {"raw": data, "control": "MBP", "src": 0x0101, "dest": 0x0502,
+            "sub_type": 0x00, "corr_id": 0, "cbor": None}
+
+
 def test_a_fragmented_message_is_delivered_once_and_whole() -> None:
     """Fragments accumulate to the announced size; nothing parses a partial."""
     client = BLE.TrumaBleClient({})
@@ -130,7 +142,7 @@ def test_a_fragmented_message_is_delivered_once_and_whole() -> None:
     message = bytes(range(60))
     client._fire_write = lambda char, data: replies.append((char, data))
     original = BLE.parse_v3_frame
-    BLE.parse_v3_frame = lambda data: parsed.append(data) or {"raw": data}
+    BLE.parse_v3_frame = lambda data: parsed.append(data) or _parsed(data)
     client.on_data(delivered.append)
     try:
         client._handle_notification("cmd", b"\x83\x3c\x00")
@@ -140,7 +152,7 @@ def test_a_fragmented_message_is_delivered_once_and_whole() -> None:
         assert not delivered
         client._handle_notification("receive", message[59:])
         assert parsed == [message]
-        assert delivered == [{"raw": message}]
+        assert delivered == [_parsed(message)]
         # 0x0300 answers the announcement; the single 0xF001 answers the
         # assembled message, not each fragment of it.
         assert replies == [("cmd", b"\x03\x00"), ("cmd", b"\xf0\x01")]
@@ -154,11 +166,11 @@ def test_an_unannounced_notification_is_still_a_frame() -> None:
     delivered = []
     client._fire_write = lambda *args: None
     original = BLE.parse_v3_frame
-    BLE.parse_v3_frame = lambda data: {"raw": data}
+    BLE.parse_v3_frame = lambda data: _parsed(data)
     client.on_data(delivered.append)
     try:
         client._handle_notification("receive", bytes(range(40)))
-        assert delivered == [{"raw": bytes(range(40))}]
+        assert delivered == [_parsed(bytes(range(40)))]
     finally:
         BLE.parse_v3_frame = original
 

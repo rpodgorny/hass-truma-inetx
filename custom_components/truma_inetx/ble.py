@@ -104,6 +104,10 @@ _ESTABLISH_BUDGET = 90.0
 
 _READY_TIMEOUT = 3.0
 _ACK_TIMEOUT = 3.0
+# How much of an incoming frame's payload the debug line carries. 400 bytes of
+# hex is 800 characters: enough for the largest message measured on this bus
+# (256 bytes) and still a line a person can read.
+_FRAME_PAYLOAD_BYTES = 400
 
 # A GATT write on a live link completes in milliseconds. This is not a latency
 # budget, it is the line between "slow" and "never": a Write Request the panel
@@ -502,6 +506,24 @@ class TrumaBleClient:
         self._fire_write(CHAR_CMD, bytes([TRANSPORT_ACK, 0x01]))
         frame = parse_v3_frame(data)
         if frame is not None:
+            # What the panel says back, in full. The seven-byte header on the
+            # RX line cannot answer "what did it reply to a write it
+            # acknowledged and then discarded", and that question is the whole
+            # of the ignored-write hunt (2026-11-29): a working write is
+            # followed by the new value broadcast from the panel, a dropped one
+            # by nothing at all, and the only other traffic is an unexplained
+            # message from the broker. DEBUG only -- the shipped level is
+            # `warning` -- and the payload is capped so a capture stays a file.
+            _LOGGER.debug(
+                "Truma frame %s 0x%04X->0x%04X sub=0x%02X corr=%s payload[%d]=%s",
+                frame["control"],
+                frame["src"],
+                frame["dest"],
+                frame.get("sub_type", 0),
+                frame.get("corr_id"),
+                max(len(data) - 16, 0),
+                data[16:16 + _FRAME_PAYLOAD_BYTES].hex(),
+            )
             for callback in self._data_callbacks:
                 try:
                     callback(frame)
