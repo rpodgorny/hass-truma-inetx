@@ -368,6 +368,23 @@ class TrumaBleClient:
         await self._client.start_notify(CHAR_CMD, self._notify_cmd)
         await self._client.start_notify(CHAR_DATA_R, self._notify_data)
 
+    async def abandon_session(self, reason: str) -> None:
+        """End this session because its stream can no longer be trusted.
+
+        The transport acks carry no transfer identity, so once a frame's fate
+        is unknown every later ack may belong to the packet behind it. Ending
+        the session is the same answer ``_send_locked`` gives an unanswered
+        send, and it is the one thing measured to restore writes a panel is
+        acknowledging and discarding: a fresh session registers this app again
+        (2026-11-29, ``AirHeating.TgtTemp`` written and never applied for
+        hours until the session was re-established).
+        """
+        _LOGGER.debug("Truma: ending the session: %s", reason)
+        self._transport_invalidated = True
+        self.assigned_addr = DEV_APP_DEFAULT
+        self.registered = False
+        await self.disconnect()
+
     async def disconnect(self) -> None:
         """Disconnect the BLE link."""
         # A half-received message belongs to the session that is ending; the

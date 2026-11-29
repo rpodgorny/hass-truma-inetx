@@ -120,23 +120,47 @@ class _Coord:
     device_is_named = COORD.TrumaCoordinator.device_is_named
     async_sync_device_names = COORD.TrumaCoordinator.async_sync_device_names
     async_write = COORD.TrumaCoordinator.async_write
+    # Borrowed as well: whether a write landed is decided inside async_write,
+    # so a double without it is not the coordinator that path runs on.
+    _write_landed = COORD.TrumaCoordinator._write_landed
     _client_for_write = COORD.TrumaCoordinator._client_for_write
 
 
 class _Client:
-    """A transport that records the frames handed to it."""
+    """A transport that records the frames handed to it.
+
+    ``echo`` models a device that obeys: it publishes whatever it was just
+    told, through the real frame path, so a write reads as confirmed. Leave it
+    None for a device that acknowledges the transport and does nothing -- which
+    is the failure measured on the van on 2026-11-28.
+    """
 
     connected = True
     assigned_addr = APP_ADDR
 
-    def __init__(self) -> None:
+    def __init__(self, echo=None) -> None:
         self.sent: list[dict] = []
+        self.echo = echo
+        self.abandoned = False
+        self.abandon_reason = None
 
     async def send(self, frame: bytes, *, probe: bool = False) -> bool:
         parsed = PROTO.parse_v3_frame(frame)
         assert parsed is not None
         self.sent.append(parsed)
+        if self.echo is not None and parsed.get("cbor"):
+            payload = parsed["cbor"]
+            if "tn" in payload and "pn" in payload and "v" in payload:
+                _report(
+                    self.echo, parsed["dest"], payload["tn"], payload["pn"],
+                    payload["v"],
+                )
         return True
+
+    async def abandon_session(self, reason: str) -> None:
+        """The coordinator ends a session it can no longer trust."""
+        self.abandoned = True
+        self.abandon_reason = reason
 
 
 def _report(coord: _Coord, src: int, topic: str, param: str, value) -> None:
@@ -444,7 +468,10 @@ def test_a_write_is_addressed_to_the_device_the_entity_belongs_to() -> None:
     reads the destination out of the frame the transport was handed.
     """
     coord = _Coord()
-    client = _Client()
+    # A device that publishes what it is told, so this test is about where the
+    # frame goes and not about whether the write landed -- that has its own
+    # tests below.
+    client = _Client(echo=coord)
     coord._client = client
     _report(coord, ROOF_AC, "AirCooling", "TgtTemp", 220)
 
@@ -473,6 +500,90 @@ def test_a_write_a_device_says_it_will_refuse_is_not_sent() -> None:
     else:
         raise AssertionError("a value the device rejects was sent anyway")
     assert client.sent == [], "the frame went out before being validated"
+
+
+def test_a_write_the_panel_acks_and_discards_is_an_error() -> None:
+    """Measured on the van 2026-11-28, and reported as "it does not really work".
+
+    The owner set 5 °C, Home Assistant kept showing 90, and every layer said
+    the write had succeeded: HA answered HTTP 200, the integration logged the
+    frame, and the panel answered `f001` -- a *transport* ack that carries no
+    transfer identity and is returned for any well-formed frame, including one
+    whose payload it discards. Nothing in the path waited for the owning device
+    to publish the value, so a write that went nowhere was indistinguishable
+    from one that worked.
+
+    ``0xF001`` therefore cannot be the success criterion. The device publishing
+    the value is, and its absence has to reach the user.
+    """
+    coord = _Coord()
+    client = _Client()  # acks the transport, publishes nothing
+    coord._client = client
+    _report(coord, COMBI, "AirHeating", "TgtTemp", 90)
+
+    previous = getattr(COORD, "_WRITE_CONFIRM_TIMEOUT", 15.0)
+    COORD._WRITE_CONFIRM_TIMEOUT = 0.3
+    try:
+        try:
+            asyncio.run(coord.async_write(COMBI, "AirHeating", "TgtTemp", 50))
+        except RuntimeError as exc:  # HomeAssistantError is stubbed as RuntimeError
+            text = str(exc)
+            assert "did not apply" in text, text
+            assert "90" in text and "50" in text, text
+        else:
+            raise AssertionError(
+                "a write the device ignored was reported as a success"
+            )
+    finally:
+        COORD._WRITE_CONFIRM_TIMEOUT = previous
+
+    assert client.sent, "the frame never went out, so nothing was measured"
+    assert client.abandoned, (
+        "the session that acknowledges and discards writes was kept, and it "
+        "stays that way until it is re-established"
+    )
+
+
+def test_a_write_the_device_republishes_is_confirmed() -> None:
+    """The other half: the wait ends when the value arrives, not on a timer.
+
+    A device that publishes the value a moment later is a *successful* write,
+    however slow -- so the check must be driven by the republish and must not
+    turn a slow device into an error.
+    """
+    coord = _Coord()
+    client = _Client()
+    coord._client = client
+    _report(coord, COMBI, "AirHeating", "TgtTemp", 90)
+
+    async def scenario() -> None:
+        async def obey() -> None:
+            await asyncio.sleep(0.05)
+            _report(coord, COMBI, "AirHeating", "TgtTemp", 50)
+
+        task = asyncio.ensure_future(obey())
+        await coord.async_write(COMBI, "AirHeating", "TgtTemp", 50)
+        await task
+
+    asyncio.run(scenario())
+    assert coord._bus.device(COMBI).get("AirHeating", "TgtTemp") == 50
+    assert not client.abandoned, "a write that landed ended the session"
+
+
+def test_a_write_of_a_value_nothing_publishes_is_not_waited_on() -> None:
+    """A one-shot command has nothing to compare against, and must still send.
+
+    ``ErrorReset.Req`` and friends are write-only: no device ever publishes
+    them, so waiting for a republish would turn every one of them into a
+    timeout. The write is judged by its effect elsewhere on the bus.
+    """
+    coord = _Coord()
+    client = _Client()
+    coord._client = client
+
+    asyncio.run(coord.async_write(COMBI, "ErrorReset", "Req", 1))
+    assert [frame["dest"] for frame in client.sent] == [COMBI]
+    assert not client.abandoned
 
 
 def test_a_download_names_the_devices_the_way_they_are_quoted() -> None:

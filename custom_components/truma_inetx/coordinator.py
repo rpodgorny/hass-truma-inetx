@@ -124,6 +124,13 @@ _POLL_MAX_DWELL = 40  # seconds
 # A write in poll mode has to wait for a whole connect plus startup handshake
 # (~20 s measured), so allow generously more than that before giving up.
 _WRITE_CONNECT_TIMEOUT = 75  # seconds
+# How long a write may take to show up in what the device publishes. A write
+# is only *applied* when the owning device republishes the value; the 0xF001
+# DataAck is a transport ack with no transfer identity and is returned for any
+# well-formed frame, including ones whose payload the panel then discards
+# (measured 2026-11-28). Generous on purpose: a slow device is a success, and
+# only silence is the fault.
+_WRITE_CONFIRM_TIMEOUT = 15  # seconds
 # How long a stop waits for the session task to end before cancelling it. The
 # loop's own waits all watch the stop event, so this is only ever spent on a
 # task parked inside a connect attempt -- and it is spent by Home Assistant
@@ -1383,5 +1390,52 @@ class TrumaCoordinator(DataUpdateCoordinator[Bus]):
                 raise HomeAssistantError(
                     f"Truma did not acknowledge write {topic}.{param}={value}"
                 )
+
+            if not await self._write_landed(addr, topic, param, value):
+                current = self._bus.device(addr).get(topic, param)
+                LOGGER.warning(
+                    "Truma: the panel acknowledged %s.%s=%s but never applied "
+                    "it (it still reads %s); ending the session, which is the "
+                    "only thing measured to restore writes",
+                    topic, param, value, current,
+                )
+                await client.abandon_session("write acknowledged and not applied")
+                raise HomeAssistantError(
+                    f"Truma did not apply the command: {topic}.{param} still "
+                    f"reads {current} (asked for {value}). The panel accepted "
+                    "the frame and discarded it"
+                )
         finally:
             self._writes_pending -= 1
+
+    async def _write_landed(
+        self, addr: int, topic: str, param: str, value: int
+    ) -> bool:
+        """Whether the device that owns the parameter published the new value.
+
+        The transport's ``0xF001`` DataAck is not evidence: it carries no
+        transfer identity and the panel returns it for every well-formed frame,
+        including ones whose payload it discards (measured on the van
+        2026-11-28 -- ``AirHeating.TgtTemp`` written to 50 and 60 and
+        ``AirHeating.Mode`` twice, every frame answered, nothing changed). The
+        owning device republishing the value is the only proof a write was
+        applied, and it is already how the entity moves: there is no optimistic
+        state to fall back on.
+
+        Two cases are taken as sent without waiting. A parameter nothing
+        publishes is a one-shot command (``ErrorReset.Req``, a search, a timer
+        blob) whose effect is read elsewhere on the bus, so there is nothing to
+        compare against. A value that is already the published one owes no
+        republish -- a device will not repeat an unchanged value.
+        """
+        device = self._bus.device(addr)
+        current = device.get(topic, param)
+        if current is None or current == value:
+            return True
+
+        deadline = asyncio.get_running_loop().time() + _WRITE_CONFIRM_TIMEOUT
+        while asyncio.get_running_loop().time() < deadline:
+            await asyncio.sleep(0.1)
+            if self._bus.device(addr).get(topic, param) == value:
+                return True
+        return False
