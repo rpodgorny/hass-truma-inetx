@@ -203,7 +203,7 @@ async def async_get_config_entry_diagnostics(
         "last_update_success": coordinator.last_update_success,
         # Writes acknowledged and not yet published. A non-zero count means the
         # panel is holding writes, which it does for minutes and always applies
-        # (measured 2026-11-29: 9 s to 74 min) -- not a failing write path.
+        # (measured 2026-11-29: seconds to ~13 min) -- not a failing write path.
         "writes_unconfirmed": coordinator.writes_unconfirmed,
         # Which kind of address this host connects on ("identity" or "rpa"),
         # learned from the first session that worked. Not identifying -- it

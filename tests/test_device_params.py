@@ -41,6 +41,7 @@ Run: ``python3 tests/test_device_params.py`` (needs ``cbor2``).
 from __future__ import annotations
 
 import asyncio
+import logging
 import json
 import sys
 import types
@@ -512,7 +513,8 @@ def test_a_write_the_panel_has_not_applied_yet_is_not_an_error() -> None:
     5 °C and Home Assistant keeps showing 90 -- but the cause is not loss. Timed
     on the van while the panel was in that state, the written value reached the
     bus **later**, every time: 9.4 s, 3.5 min, 4.9 min, 9.7 min, ~13 min and
-    ~74 min across one day, and one pair was still committed by a power cycle.
+    ~13 min across one day (timings that needed nobody at the panel; a later-looking
+    74-minute case was withdrawn when the owner said he had set those values by hand).
     Nothing here is a queue -- there is no buffer in this integration and none
     in Home Assistant; the panel holds the write and applies it when it will.
 
@@ -530,6 +532,14 @@ def test_a_write_the_panel_has_not_applied_yet_is_not_an_error() -> None:
     coord._client = client
     _report(coord, COMBI, "AirHeating", "TgtTemp", 90)
 
+    records: list[logging.LogRecord] = []
+
+    class _Capture(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            records.append(record)
+
+    handler = _Capture(level=logging.WARNING)
+    COORD.LOGGER.addHandler(handler)
     previous = getattr(COORD, "_WRITE_CONFIRM_TIMEOUT", 5.0)
     COORD._WRITE_CONFIRM_TIMEOUT = 0.3
     try:
@@ -537,6 +547,16 @@ def test_a_write_the_panel_has_not_applied_yet_is_not_an_error() -> None:
         asyncio.run(coord.async_write(COMBI, "AirHeating", "TgtTemp", 50))
     finally:
         COORD._WRITE_CONFIRM_TIMEOUT = previous
+        COORD.LOGGER.removeHandler(handler)
+
+    said = " ".join(r.getMessage() for r in records if r.levelno == logging.WARNING)
+    assert "is not published yet" in said, (
+        "a deferred write must be reported as pending, in words -- the log is "
+        f"the only thing that explains the stale value. Got: {said!r}"
+    )
+    assert "discard" not in said, (
+        f"the measured cause is deferral, not loss; 'discarded' is wrong: {said!r}"
+    )
 
     assert client.sent, "the frame never went out, so nothing was measured"
     assert not client.abandoned, (

@@ -131,7 +131,7 @@ _WRITE_CONNECT_TIMEOUT = 75  # seconds
 #
 # The wait is not a verdict, only how long to look before saying "not published
 # yet". Measured on the van: a healthy republish arrives in 0.25-0.30 s, while a
-# deferred write turns up in 9.4 s, 3.5, 4.9, 9.7, ~13 or ~74 minutes -- so no
+# deferred write turns up in 9.4 s, 3.5, 4.9, 9.7 or ~13 minutes -- so no
 # timeout can decide whether a write landed, and one long enough to try would
 # hold a service call for minutes. 5 s is ~17x the healthy case: enough to keep
 # the report honest, short enough not to stall the caller.
@@ -1369,7 +1369,7 @@ class TrumaCoordinator(DataUpdateCoordinator[Bus]):
         """Writes the panel acknowledged and has not published yet.
 
         Not an error count. Measured on the van 2026-11-29, the panel applies
-        such writes 9 s to 74 min later, so this is "the panel is holding N
+        such writes seconds to ~13 min later, so this is "the panel is holding N
         writes" -- the number a report needs instead of a story.
         """
         return self._writes_unconfirmed
@@ -1414,7 +1414,7 @@ class TrumaCoordinator(DataUpdateCoordinator[Bus]):
             if not await self._write_landed(addr, topic, param, value):
                 # A write the panel has not published *yet*. Measured on the van
                 # 2026-11-29, every such write was applied later -- 9.4 s, 3.5,
-                # 4.9, 9.7, ~13 and ~74 minutes -- and always on a session that
+                # 4.9, 9.7 and ~13 minutes -- and always on a session that
                 # was healthy throughout. So: report it, count it, and leave the
                 # session alone. Raising here (0.10.0b3) turned those delayed
                 # successes into failures and cost a reconnect each time.
@@ -1423,7 +1423,7 @@ class TrumaCoordinator(DataUpdateCoordinator[Bus]):
                 LOGGER.warning(
                     "Truma: %s.%s=%s is not published yet (it still reads %s "
                     "after %.0fs). The panel is holding the write: measured on "
-                    "this van it applies such writes 9 s to 74 min later, so "
+                    "this van it applies such writes seconds to ~13 min later, so "
                     "the value will follow; nothing is lost and the session is "
                     "not at fault",
                     topic, param, value, current, _WRITE_CONFIRM_TIMEOUT,
