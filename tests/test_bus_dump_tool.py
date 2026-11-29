@@ -94,6 +94,7 @@ def _download() -> dict:
         last_update_success=True,
         address_kind="identity",
         session_transport="local",
+        writes_unconfirmed=0,
         _client=None,
         poll_interval=0,
     )
@@ -156,6 +157,7 @@ def test_a_download_carries_no_address() -> None:
         last_update_success=True,
         address_kind="identity",
         session_transport="local",
+        writes_unconfirmed=0,
         _client=None,
         poll_interval=0,
     )

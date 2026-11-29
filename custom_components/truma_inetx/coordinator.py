@@ -127,10 +127,15 @@ _WRITE_CONNECT_TIMEOUT = 75  # seconds
 # How long a write may take to show up in what the device publishes. A write
 # is only *applied* when the owning device republishes the value; the 0xF001
 # DataAck is a transport ack with no transfer identity and is returned for any
-# well-formed frame, including ones whose payload the panel then discards
-# (measured 2026-11-28). Generous on purpose: a slow device is a success, and
-# only silence is the fault.
-_WRITE_CONFIRM_TIMEOUT = 15  # seconds
+# well-formed frame, including ones whose payload the panel holds back.
+#
+# The wait is not a verdict, only how long to look before saying "not published
+# yet". Measured on the van: a healthy republish arrives in 0.25-0.30 s, while a
+# deferred write turns up in 9.4 s, 3.5, 4.9, 9.7, ~13 or ~74 minutes -- so no
+# timeout can decide whether a write landed, and one long enough to try would
+# hold a service call for minutes. 5 s is ~17x the healthy case: enough to keep
+# the report honest, short enough not to stall the caller.
+_WRITE_CONFIRM_TIMEOUT = 5.0  # seconds
 # How long a stop waits for the session task to end before cancelling it. The
 # loop's own waits all watch the stop event, so this is only ever spent on a
 # task parked inside a connect attempt -- and it is spent by Home Assistant
@@ -260,6 +265,11 @@ class TrumaCoordinator(DataUpdateCoordinator[Bus]):
         self._wake_event = asyncio.Event()
         self._connected_event = asyncio.Event()
         self._writes_pending = 0
+        # Writes the device has acknowledged without publishing yet. Counted
+        # rather than raised: measured 2026-11-29 the panel defers them for
+        # minutes and applies every one, so this is a number to report, not a
+        # fault to fail on.
+        self._writes_unconfirmed = 0
 
     async def _async_update_data(self) -> Bus:
         """Return the shared bus (updated by BLE notifications)."""
@@ -1354,6 +1364,16 @@ class TrumaCoordinator(DataUpdateCoordinator[Bus]):
             raise HomeAssistantError("Truma panel is not connected")
         return client
 
+    @property
+    def writes_unconfirmed(self) -> int:
+        """Writes the panel acknowledged and has not published yet.
+
+        Not an error count. Measured on the van 2026-11-29, the panel applies
+        such writes 9 s to 74 min later, so this is "the panel is holding N
+        writes" -- the number a report needs instead of a story.
+        """
+        return self._writes_unconfirmed
+
     async def async_write(
         self, addr: int, topic: str, param: str, value: int
     ) -> None:
@@ -1392,18 +1412,21 @@ class TrumaCoordinator(DataUpdateCoordinator[Bus]):
                 )
 
             if not await self._write_landed(addr, topic, param, value):
+                # A write the panel has not published *yet*. Measured on the van
+                # 2026-11-29, every such write was applied later -- 9.4 s, 3.5,
+                # 4.9, 9.7, ~13 and ~74 minutes -- and always on a session that
+                # was healthy throughout. So: report it, count it, and leave the
+                # session alone. Raising here (0.10.0b3) turned those delayed
+                # successes into failures and cost a reconnect each time.
                 current = self._bus.device(addr).get(topic, param)
+                self._writes_unconfirmed += 1
                 LOGGER.warning(
-                    "Truma: the panel acknowledged %s.%s=%s but never applied "
-                    "it (it still reads %s); ending the session, which is the "
-                    "only thing measured to restore writes",
-                    topic, param, value, current,
-                )
-                await client.abandon_session("write acknowledged and not applied")
-                raise HomeAssistantError(
-                    f"Truma did not apply the command: {topic}.{param} still "
-                    f"reads {current} (asked for {value}). The panel accepted "
-                    "the frame and discarded it"
+                    "Truma: %s.%s=%s is not published yet (it still reads %s "
+                    "after %.0fs). The panel is holding the write: measured on "
+                    "this van it applies such writes 9 s to 74 min later, so "
+                    "the value will follow; nothing is lost and the session is "
+                    "not at fault",
+                    topic, param, value, current, _WRITE_CONFIRM_TIMEOUT,
                 )
         finally:
             self._writes_pending -= 1
@@ -1415,9 +1438,11 @@ class TrumaCoordinator(DataUpdateCoordinator[Bus]):
 
         The transport's ``0xF001`` DataAck is not evidence: it carries no
         transfer identity and the panel returns it for every well-formed frame,
-        including ones whose payload it discards (measured on the van
+        including ones whose payload it holds back (measured on the van
         2026-11-28 -- ``AirHeating.TgtTemp`` written to 50 and 60 and
-        ``AirHeating.Mode`` twice, every frame answered, nothing changed). The
+        ``AirHeating.Mode`` twice, every frame answered, nothing changed --
+        and measured again on 2026-11-29 as *deferred*, not dropped: those
+        values were on the bus minutes later). The
         owning device republishing the value is the only proof a write was
         applied, and it is already how the entity moves: there is no optimistic
         state to fall back on.

@@ -108,6 +108,7 @@ def _download(bus, entry_dict: dict | None = None, address: str | None = None) -
         last_update_success=True,
         address_kind="identity",
         session_transport="local",
+        writes_unconfirmed=0,
     )
     if address is not None:
         coordinator.address = address
