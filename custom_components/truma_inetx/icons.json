@@ -4,6 +4,9 @@
       "demo_mode": {
         "default": "mdi:store-outline"
       },
+      "gas": {
+        "default": "mdi:gas-cylinder"
+      },
       "needs_energy": {
         "default": "mdi:lightning-bolt-outline"
       }
@@ -98,9 +101,6 @@
       "faster_water_heating": {
         "default": "mdi:water-boiler"
       },
-      "gas": {
-        "default": "mdi:gas-cylinder"
-      },
       "panel_screensaver": {
         "default": "mdi:monitor-star"
       },
@@ -115,7 +115,17 @@
       },
       "water_pump": {
         "default": "mdi:water-pump"
+      },
+	  "external_lights": {
+        "default": "mdi:outdoor-lamp"
+      },
+      "internal_lights": {
+        "default": "mdi:ceiling-light"
+      },
+      "gw_heating_mode": {
+        "default": "mdi:water-thermometer"
       }
+
     }
   }
 }
