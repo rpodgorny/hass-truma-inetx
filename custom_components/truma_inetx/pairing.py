@@ -454,7 +454,8 @@ async def ensure_bonded(
                 name,
                 address,
                 adapter_path=adapter_path,
-                timeout=min(max(deadline - time.monotonic(), 0.0), _FALLBACK_BOND),
+                # Give this consent-gated fallback its own bounded budget.
+                timeout=_FALLBACK_BOND,
                 hass=hass,
                 trust_existing_bond=False,
                 may_forget_bond=may_forget_bond,
@@ -1076,7 +1077,12 @@ async def _ensure_bonded_bluez(
                     removal_tried = True
                     if await _forget(bus, path, name, adapter_path=adapter_path):
                         suspect = False
-                elif suspect and _is_paired(objects, path) and not removal_skipped:
+                elif (
+                    suspect
+                    and not may_forget_bond
+                    and _is_paired(objects, path)
+                    and not removal_skipped
+                ):
                     # Same evidence as the branch above, without the consent:
                     # say so once, in words a support log can carry, and leave
                     # the bond alone.
@@ -1361,22 +1367,48 @@ async def _forget(
     device path when the caller has not scoped one, since a device object always
     hangs off the adapter that knows it.
 
-    Returns whether the bond is gone. A failure here is not fatal -- the caller
-    keeps retrying ``Pair()`` and keeps treating the old bond as suspect, which
-    is the state it was in anyway.
+    Returns whether BlueZ acknowledged removal. The subsequent observation is
+    diagnostic and does not change the pairing flow.
     """
     adapter = adapter_path or path.rsplit("/", 1)[0]
+    LOGGER.debug("Truma %s: requesting BlueZ RemoveDevice for %s", name, path)
     try:
         interface = await _get_interface(bus, adapter, "org.bluez.Adapter1")
         await asyncio.wait_for(
             interface.call_remove_device(path), timeout=_PAIR_CALL_TIMEOUT
         )
     except Exception as exc:  # noqa: BLE001 - best effort
-        LOGGER.debug("Truma %s forget bond: %s", name, str(exc)[:80])
+        LOGGER.warning(
+            "Truma %s: BlueZ RemoveDevice failed for %s (%s): %s",
+            name,
+            path,
+            getattr(exc, "type", type(exc).__name__),
+            str(exc)[:80],
+        )
         return False
-    LOGGER.info(
-        "Truma %s: dropped this host's bond (%s); the panel had refused it",
-        name,
-        path,
-    )
+    LOGGER.info("Truma %s: BlueZ acknowledged RemoveDevice for %s", name, path)
+    try:
+        async with asyncio.timeout(1.0):
+            manager = await _get_interface(
+                bus, "/", "org.freedesktop.DBus.ObjectManager"
+            )
+            objects = await manager.call_get_managed_objects()
+    except Exception as exc:  # noqa: BLE001 - diagnostic only
+        LOGGER.debug(
+            "Truma %s: could not read BlueZ state after RemoveDevice for %s: %s",
+            name,
+            path,
+            type(exc).__name__,
+        )
+    else:
+        device = objects.get(path, {}).get("org.bluez.Device1")
+        if device is None:
+            LOGGER.info("Truma %s: device object absent after RemoveDevice", name)
+        else:
+            LOGGER.info(
+                "Truma %s: device present after RemoveDevice: Paired=%s Bonded=%s",
+                name,
+                getattr(device.get("Paired"), "value", None),
+                getattr(device.get("Bonded"), "value", None),
+            )
     return True
