@@ -1023,7 +1023,18 @@ def test_a_stale_bond_is_dropped_only_after_the_panel_refuses(pairing) -> None:
     Only then is the bond dropped, and the pass after it bonds clean.
     """
     bluez = _Bluez(paired=True, accepts=True)
-    assert _run_bluez_bond(pairing, bluez, trust=False, may_forget=True) is True
+    messages = []
+    logger = pairing.LOGGER
+    pairing.LOGGER = _Logger()
+    pairing.LOGGER.info = lambda message, *args: messages.append(message % args)
+    try:
+        assert _run_bluez_bond(pairing, bluez, trust=False, may_forget=True) is True
+    finally:
+        pairing.LOGGER = logger
+
+    acknowledgement = next(i for i, msg in enumerate(messages) if
+                           "BlueZ acknowledged RemoveDevice" in msg)
+    assert "Paired=False Bonded=None" in messages[acknowledgement + 1]
     pairs = [c for c in bluez.calls if c in ("pair", "remove")]
     assert pairs[0] == "pair", f"removed before asking the panel: {bluez.calls}"
     assert pairs.count("remove") == 1, f"removed more than once: {bluez.calls}"
