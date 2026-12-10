@@ -648,12 +648,14 @@ def test_a_re_pair_that_cannot_dial_still_bonds_through_bluez(pairing) -> None:
         own_the_link=True,
         local_link=True,
         may_forget=True,
+        connect_delay=0.3,
     )
     assert bonded is True
     assert client is None, "the BlueZ path holds no link to hand off"
     assert log["handover"] == [False], (
         f"gave up without bonding at all: {log['handover']}"
     )
+    assert log["budget"] == [pairing._FALLBACK_BOND]
     assert log["local_bond"] == 0, "claimed a link it never had"
 
 
@@ -1229,7 +1231,17 @@ def test_a_refused_removal_is_attempted_once_and_claims_nothing(pairing) -> None
     retrying a D-Bus call that has already said no.
     """
     bluez = _Bluez(paired=True, accepts=True, removable=False)
-    assert _run_bluez_bond(pairing, bluez, trust=False, may_forget=True) is False
+    warnings = []
+    logger = pairing.LOGGER
+    pairing.LOGGER = _Logger()
+    pairing.LOGGER.warning = lambda message, *args: warnings.append(message % args)
+    try:
+        assert _run_bluez_bond(pairing, bluez, trust=False, may_forget=True) is False
+    finally:
+        pairing.LOGGER = logger
+
+    assert sum("BlueZ RemoveDevice failed" in message for message in warnings) == 1
+    assert not any("Leaving it in place" in message for message in warnings)
     assert bluez.calls.count("remove") == 1, f"retried the removal: {bluez.calls}"
     assert bluez.calls.count("pair") > 1, "should have kept asking the panel"
 

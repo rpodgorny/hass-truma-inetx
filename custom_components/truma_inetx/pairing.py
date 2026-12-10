@@ -454,7 +454,8 @@ async def ensure_bonded(
                 name,
                 address,
                 adapter_path=adapter_path,
-                timeout=min(max(deadline - time.monotonic(), 0.0), _FALLBACK_BOND),
+                # Give this consent-gated fallback its own bounded budget.
+                timeout=_FALLBACK_BOND,
                 hass=hass,
                 trust_existing_bond=False,
                 may_forget_bond=may_forget_bond,
@@ -1076,7 +1077,12 @@ async def _ensure_bonded_bluez(
                     removal_tried = True
                     if await _forget(bus, path, name, adapter_path=adapter_path):
                         suspect = False
-                elif suspect and _is_paired(objects, path) and not removal_skipped:
+                elif (
+                    suspect
+                    and not may_forget_bond
+                    and _is_paired(objects, path)
+                    and not removal_skipped
+                ):
                     # Same evidence as the branch above, without the consent:
                     # say so once, in words a support log can carry, and leave
                     # the bond alone.
@@ -1372,7 +1378,12 @@ async def _forget(
             interface.call_remove_device(path), timeout=_PAIR_CALL_TIMEOUT
         )
     except Exception as exc:  # noqa: BLE001 - best effort
-        LOGGER.debug("Truma %s forget bond: %s", name, str(exc)[:80])
+        LOGGER.warning(
+            "Truma %s: BlueZ RemoveDevice failed for %s: %s",
+            name,
+            path,
+            str(exc)[:80] or type(exc).__name__,
+        )
         return False
     LOGGER.info(
         "Truma %s: dropped this host's bond (%s); the panel had refused it",
