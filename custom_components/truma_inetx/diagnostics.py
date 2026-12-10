@@ -135,6 +135,7 @@ async def _host_bond(address: str) -> dict[str, Any]:
             "bonded": flag(device, "Bonded"),
             "trusted": flag(device, "Trusted"),
             "connected": flag(device, "Connected"),
+            "services_resolved": flag(device, "ServicesResolved"),
         }
     if not found:
         return {"present": False, "reason": "BlueZ holds no object for this address"}
