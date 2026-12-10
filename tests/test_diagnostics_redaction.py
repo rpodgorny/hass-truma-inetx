@@ -42,6 +42,7 @@ import re
 import sys
 import types
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import stubs  # noqa: E402
@@ -216,10 +217,6 @@ def _main() -> None:
     stubs.run_tests(globals(), "diagnostics redaction")
 
 
-if __name__ == "__main__":
-    _main()
-
-
 def test_the_bond_is_reported_split_the_way_it_exists() -> None:
     """Charter C6: no failure may need a shell on the box to diagnose.
 
@@ -258,3 +255,56 @@ def test_a_download_survives_an_unreachable_bluez() -> None:
     assert "reason" in download["host_bond"]
     # Whatever the reason is, it is not an exception and not an address leak.
     assert not LEAK.findall(json.dumps(download["host_bond"]))
+
+
+def test_bluez_service_discovery_is_reported_per_adapter() -> None:
+    address = "50:98:93:FF:B4:D1"
+
+    class FakeBus:
+        async def connect(self):
+            return self
+
+        async def introspect(self, *_args):
+            return object()
+
+        def get_proxy_object(self, *_args):
+            return self
+
+        def get_interface(self, _interface):
+            return self
+
+        async def call_get_managed_objects(self):
+            return {
+                f"/org/bluez/{adapter}/dev_50_98_93_FF_B4_D1": {
+                    "org.bluez.Device1": {"Address": address, **properties}
+                }
+                for adapter, properties in {
+                    "hci0": {"Connected": True, "ServicesResolved": False},
+                    "hci1": {"Connected": True, "ServicesResolved": True},
+                    "hci2": {"Connected": True},
+                }.items()
+            }
+
+        def disconnect(self):
+            pass
+
+    with patch.dict(
+        sys.modules,
+        {
+            "dbus_fast": types.SimpleNamespace(
+                BusType=types.SimpleNamespace(SYSTEM=object())
+            ),
+            "dbus_fast.aio": types.SimpleNamespace(MessageBus=lambda **_kw: FakeBus()),
+        },
+    ):
+        host = _download(_bus(), address=address)["host_bond"]
+
+    assert host["hci0"]["connected"] is True
+    assert host["hci0"]["services_resolved"] is False
+    assert host["hci1"]["services_resolved"] is True
+    assert host["hci2"]["services_resolved"] is None
+    assert address not in json.dumps(host)
+
+
+if __name__ == "__main__":
+    _main()
