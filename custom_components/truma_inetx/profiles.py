@@ -45,6 +45,7 @@ from homeassistant.const import (
     PERCENTAGE,
     EntityCategory,
     Platform,
+    UnitOfElectricCurrent,
     UnitOfElectricPotential,
     UnitOfMass,
     UnitOfTemperature,
@@ -55,6 +56,8 @@ from .bus import ActiveState
 
 # Wire scale for a temperature: the protocol carries tenths of a degree.
 TENTHS = 0.1
+HUNDREDTHS = 0.01
+THOUSANDTHS = 0.001
 
 # Display precision for a duration the wire carries as whole seconds.
 #
@@ -432,7 +435,39 @@ ROWS: dict[tuple[str, str], tuple[Row, ...]] = {
     ("L1Bat", "Voltage"): (
         Row(
             platform=Platform.SENSOR,
-            translation_key="leisure_battery_voltage",
+            translation_key="leisure_battery_1_voltage",
+            device_class=SensorDeviceClass.VOLTAGE,
+            state_class=SensorStateClass.MEASUREMENT,
+            unit=UnitOfElectricPotential.VOLT,
+            scale=TENTHS,
+            precision=1,
+            ),
+         ),
+          ("L1Bat", "Current"): (
+        Row(
+            platform=Platform.SENSOR,
+            translation_key="leisure_battery_1_current",
+            device_class=SensorDeviceClass.CURRENT,
+            state_class=SensorStateClass.MEASUREMENT,
+            unit=UnitOfElectricCurrent.AMPERE,
+            scale=THOUSANDTHS,
+            precision=2,
+        ),
+    ),
+    ("L1Bat", "SoC"): (
+        Row(
+            platform=Platform.SENSOR,
+            translation_key="leisure_battery_1_soc",
+            device_class=SensorDeviceClass.BATTERY,
+            state_class=SensorStateClass.MEASUREMENT,
+            unit=PERCENTAGE,
+            precision=0,
+        ),
+      ),
+    ("L2Bat", "Voltage"): (
+        Row(
+            platform=Platform.SENSOR,
+            translation_key="leisure_battery_2_voltage",
             device_class=SensorDeviceClass.VOLTAGE,
             state_class=SensorStateClass.MEASUREMENT,
             unit=UnitOfElectricPotential.VOLT,
@@ -440,6 +475,41 @@ ROWS: dict[tuple[str, str], tuple[Row, ...]] = {
             precision=1,
         ),
     ),
+      ("L2Bat", "Current"): (
+        Row(
+            platform=Platform.SENSOR,
+            translation_key="leisure_battery_2_current",
+            device_class=SensorDeviceClass.CURRENT,
+            state_class=SensorStateClass.MEASUREMENT,
+            unit=UnitOfElectricCurrent.AMPERE,
+            scale=THOUSANDTHS,
+            precision=2,
+        ),
+    ),
+    ("L2Bat", "SoC"): (
+        Row(
+            platform=Platform.SENSOR,
+            translation_key="leisure_battery_2_soc",
+            device_class=SensorDeviceClass.BATTERY,
+            state_class=SensorStateClass.MEASUREMENT,
+            unit=PERCENTAGE,
+            precision=0,
+        ),
+    ),
+     ("BatteryMngmt", "SolarCharging"): (
+        Row(
+            platform=Platform.SENSOR,
+            translation_key="solar_charging_current",
+            device_class=SensorDeviceClass.CURRENT,
+            state_class=SensorStateClass.MEASUREMENT,
+            unit=UnitOfElectricCurrent.AMPERE,
+            scale=THOUSANDTHS,
+            precision=2,
+        ),
+    ),
+    
+    
+    
     # Shore power as the electrical block sees it -- a second, independent
     # answer to a question many vehicles already answer with a smart plug, and
     # worth having precisely because the two can disagree.
@@ -493,6 +563,43 @@ ROWS: dict[tuple[str, str], tuple[Row, ...]] = {
             device_class=SwitchDeviceClass.SWITCH,
         ),
     ),
+    
+      ("Switches", "ExternalLights"): (
+        Row(
+            platform=Platform.SWITCH,
+            translation_key="external_lights",
+            device_class=SwitchDeviceClass.SWITCH,
+        ),
+    ),
+    ("Switches", "InternalLights"): (
+        Row(
+            platform=Platform.SWITCH,
+            translation_key="internal_lights",
+            device_class=SwitchDeviceClass.SWITCH,
+        ),
+    ),
+    ("Switches", "GWHeatingMode"): (
+        Row(
+            platform=Platform.SWITCH,
+            translation_key="gw_heating_mode",
+            device_class=SwitchDeviceClass.SWITCH,
+        ),
+    ),
+    ("PowerSupply", "12VPower"): (
+        Row(
+            platform=Platform.SWITCH,
+            translation_key="standby",
+            device_class=SwitchDeviceClass.SWITCH,
+        ),
+    ),
+     ("PowerSupply", "MainSwitch"): (
+        Row(
+            platform=Platform.SWITCH,
+            translation_key="main_switch",
+            device_class=SwitchDeviceClass.SWITCH,
+        ),
+    ),
+
     # The panel's "refill" button. While it is on, the tank sensor measures
     # continuously and the panel sounds a long tone at full; the rest of the
     # time it measures only now and then, which is the whole reason a level
@@ -552,27 +659,15 @@ ROWS: dict[tuple[str, str], tuple[Row, ...]] = {
         ),
     ),
     # -- energy ----------------------------------------------------------
-    # Gas is commanded the way the panel commands it (#16, reopened). The
-    # read-only shape was decided on one observation -- the heater moving
-    # the gas source on by itself -- and the reporter's later measurements
-    # on the same Combi 6 E carry the rest of the rule: the setting is
-    # honoured while any permitted source remains (whole nights on the
-    # 900 W element, cylinders open, gas untouched), and it is overridden
-    # in exactly one situation, the last source removed under a standing
-    # demand, 90 ms later -- which the Combi manual itself documents ("if
-    # the 230 V supply is unplugged or fails, the heater switches to gas
-    # automatically"). The parameter is a permission, not a supply: it
-    # reads 1 with both cylinders closed and a failed ignition raising a
-    # fault. So the switch owns the permission, its state stays whatever
-    # the appliance reports back -- nothing here sets state optimistically
-    # -- and the override is documented appliance behaviour rather than a
-    # fight between two writers. Where a panel marks the parameter
-    # read-only, the write is refused for it.
+    # Gas is reflected, never commanded (#16). EnergySrc.GasLevel is writable
+    # and a write does go through, but the heater writes it too: on a
+    # gas/electric Combi 6 E switching the electric element off moved the gas
+    # source on by itself, with nothing sent from here. A switch presented as
+    # the user's to own would fight the heater and flap.
     ("EnergySrc", "GasLevel"): (
         Row(
-            platform=Platform.SWITCH,
+            platform=Platform.BINARY_SENSOR,
             translation_key="gas",
-            device_class=SwitchDeviceClass.SWITCH,
         ),
     ),
     ("EnergySrc", "DieselLevel"): (
@@ -1020,6 +1115,18 @@ ROWS: dict[tuple[str, str], tuple[Row, ...]] = {
             entity_category=EntityCategory.DIAGNOSTIC,
         ),
     ),
+ # -- Outdoor Temperature (on iNet X Pro Panel) -----------------------
+    ("Temperature", "External"): (
+        Row(
+            platform=Platform.SENSOR,
+            translation_key="external_temp",
+            device_class=SensorDeviceClass.TEMPERATURE,
+            state_class=SensorStateClass.MEASUREMENT,
+            unit=UnitOfTemperature.CELSIUS,
+            scale=TENTHS,
+            precision=1,
+        ),
+    ),
     # The panel's own climate state. Read 4 on the van while heating, which
     # is a value none of the appliance-level Active parameters has been seen
     # at -- and the reason is that this is not one of them: the panel gives it
@@ -1060,6 +1167,12 @@ ROWS: dict[tuple[str, str], tuple[Row, ...]] = {
             entity_category=EntityCategory.DIAGNOSTIC,
         ),
     ),
+    
+    
+    
+    
+    
+    
 }
 
 
