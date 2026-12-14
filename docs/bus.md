@@ -49,12 +49,23 @@ Entity ids changed with this shape in the 0.9.0 betas — see
 
 ## Why some parameters are read-only
 
-**Gas is a sensor, not a switch.** `EnergySrc.GasLevel` is writable and the
-write does go through, but the heater writes it too: on a gas/electric Combi,
-switching the electric element off was measured turning the gas source on by
-itself. A control over something the appliance also drives would fight it and
-flap, so the reading reflects the heater's choice rather than pretending to make
-it.
+**Gas is a switch — since the 0.10 line.** `EnergySrc.GasLevel` is writable,
+and the panel itself offers it as a control: on its energy-selection screen,
+gas off / on sits beside the electric steps. From v0.7.1b3 to 0.9.x it was a
+read-only sensor instead, on one observation — switching the electric element
+off turned the gas source on by itself — which read as the heater owning the
+parameter. Measurements on a Combi 6 E (#16) found the rule underneath, and it
+is narrower: *a standing demand for heat must be servable.* The appliance
+honours the user's gas setting for as long as another permitted source exists
+(water heated on the 900 W element alone, both cylinders open, gas staying
+off), and overrides it the moment honouring it would leave nothing to heat
+with — electric off at 16:20:49.364, gas on 90 ms later, the demand still
+standing. The manual documents the same switch for a failing 230 V supply. So
+the switch writes the permission and its state stays whatever the appliance
+reports: nothing is set optimistically, and when the appliance overrides, the
+switch shows what the appliance did rather than arguing with it. It says
+nothing about gas arriving — with both cylinders shut at the valve it read 1
+through a failed ignition and fault 517.
 
 **The three-state `Active` family.** `System.FlameStatus`, `AirCooling.Active`
 and the other parameters the panel gives type 105 take 0, 1 and 2 — off,
@@ -111,7 +122,9 @@ The write is also conditional. Sent while the panel was venting it was
 acknowledged and not applied, and the panel put it into effect 226 ms after room
 climate left `Ventilating`, without being asked again. An acknowledgement from
 the transport says the panel took the frame, not that it acted on it — the shape
-of #10, and no offline test can tell the two apart.
+of #10, and no offline test can tell the two apart. A write can also be
+acknowledged and then simply held for minutes before it is applied:
+[known limitations](limitations.md).
 
 The "Heating mode" select is the same kind of finding, gone the other way. The
 schema listed `AirHeating.Mode` as `Fast=0, Comfort=1` with no vehicle behind

@@ -5,9 +5,9 @@
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
 Local push integration for the **Truma iNet X** control panel over Bluetooth LE.
-Heating, water heating, electric level, diesel burner, fan, timers, tanks, gas
-bottles, air conditioning and faults — whatever the vehicle's bus reports. No
-cloud, no Truma account, no LIN wiring.
+Heating, water heating, the energy source (gas, diesel or electric element),
+fan, timers, tanks, gas bottles, air conditioning and faults — whatever the
+vehicle's bus reports. No cloud, no Truma account, no LIN wiring.
 
 Developed against an iNet X driving a **Truma Combi**. Other Truma appliances
 speak the same protocol but are untested; reports welcome.
@@ -22,8 +22,19 @@ speak the same protocol but are untested; reports welcome.
 > Tidiest route is to **delete the config entry and set it up again from
 > scratch** — not necessary, but it trades the cleanup for one re-pairing.
 > Details and the rest of the fallout: [upgrading](docs/upgrading.md).
+>
+> ### Updating from 0.9.x: the gas sensor becomes a switch
+>
+> On a heater that burns gas, the read-only `binary_sensor.<heater>_gas` is now
+> `switch.<heater>_gas`; the old entity lingers as `unavailable` until you
+> delete it, and whatever still reads it keeps answering with its last state.
+> No other entity changes between 0.9.1 and 0.10. The 0.10 line also needs
+> **Home Assistant 2026.11**. Details: [upgrading](docs/upgrading.md).
 
 ## What you need
+
+**Home Assistant 2026.11 or newer.** The 0.9.x line runs from 2024.12 and stays
+available for older installs.
 
 Either a **local Bluetooth adapter** on a host whose kernel resolves the
 panel's rotating address (Linux below 6.19), or an **ESPHome Bluetooth proxy**
@@ -100,7 +111,8 @@ A: Not supported by Home Assistant itself. The Bluetooth integration manages all
 
 ## Docs
 
-- [Upgrading from 0.8.x](docs/upgrading.md) — the entity rename, and what to do
+- [Upgrading](docs/upgrading.md) — 0.8.x: every entity id changes; 0.10: the
+  gas switch, confirmed writes, and the Home Assistant 2026.11 floor
 - [Reaching the panel](docs/connectivity.md) — RPA, kernels, proxies, addresses
 - [Pairing](docs/pairing.md) — the finicky bits, and where a bond lives
 - [Entities](docs/entities.md) — every entity, and what the panel withholds

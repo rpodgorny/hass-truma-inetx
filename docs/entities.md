@@ -16,7 +16,7 @@ Every entity sits on the bus device that reported it, below the panel — see
 | Electric heating | `select` | Supplemental electric element: off / 900 W / 1800 W — the steps the panel offers. Only where the vehicle has the element |
 | Heating mode | `select` | `AirHeating.Mode`: Fast / Comfort — how hard the heater works on the air, the panel's own "fast" setting. Only where the heater reports it |
 | Diesel burner | `switch` | Only where the heater has a diesel burner |
-| Gas | `binary_sensor` | Whether the heater is drawing on gas. Read-only — the heater moves this itself. Only where it burns gas |
+| Gas | `switch` | Whether the heater may use gas — `EnergySrc.GasLevel`, the panel's own gas off / on. The state is whatever the appliance reports, never the request: it keeps the setting while another source is available, and switches gas back on by itself when the last source is removed under a standing demand for heat (#16). Says nothing about gas actually arriving. Only where it burns gas — a diesel Combi gets none. A read-only `binary_sensor` until 0.9.x |
 | Fan level | `number` | 0–10 |
 | Heating | `binary_sensor` | Whether the appliance is making heat right now, by whichever source is doing it — not a flame: measured on a Combi 6 E with the gas off at the appliance and the 1800 W element carrying the load, the parameter (`System.FlameStatus`, Truma's name) followed the element, switching 1 → 2 within a second of the shore draw falling from 1703 W to 36 W (#27). Standing by reads off |
 | BLE connection | `binary_sensor` | Diagnostic — is the panel connected |

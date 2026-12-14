@@ -1,6 +1,17 @@
-# Upgrading from 0.8.x: every entity id changes
+# Upgrading
 
 [← README](../README.md)
+
+Three jumps change what an installation sees, each paid once:
+
+- **0.8.x → 0.9.0**: every entity id changes — first section.
+- **0.9.0b17**: every entity id changes once more, to an identity a rename
+  cannot touch.
+- **0.9.x → 0.10**: the gas sensor becomes a switch, a write counts as done
+  only once the device publishes it, and Home Assistant 2026.11 is required —
+  last three sections.
+
+## 0.8.x → 0.9.0: every entity id changes
 
 The 0.9.0 betas put each entity on the bus device that reports it, so its unique
 id now carries a device address. **There is no migration.** These consequences
@@ -55,3 +66,50 @@ Earlier break, 0.7.1b4: the water select's options went from `40 °C / 60 °C /
 70 °C` to `Eco (40 °C) / Comfort (60 °C) / Hot (70 °C)`. A script calling
 `select.select_option` with an old string has to be updated; the values on the
 wire are unchanged.
+
+## 0.10: the gas sensor becomes a switch
+
+From v0.7.1b3 to the 0.9.x line, `EnergySrc.GasLevel` was a read-only
+`binary_sensor`. It is a `switch` now (#16): the panel itself offers gas on and
+off on its energy screen, and without it a gas/electric Combi could not be run
+on electricity alone from Home Assistant.
+
+Only a heater that burns gas ever had the entity, so nobody else is touched.
+For them there is no migration, for the same reason as above — the platform is
+part of the unique id, so `…_binary_sensor` and `…_switch` are two entities:
+
+- The new one is `switch.<heater>_gas`. The old `binary_sensor.<heater>_gas`
+  stays in the registry as `unavailable` until you delete it from the device
+  page.
+- **Anything still reading the old entity keeps working, on a stale value.** A
+  template does not fail over to the new switch; it keeps answering with the
+  old entity's last state. On one installation a "which source is heating"
+  template went on reporting *electric only* while the burner was running.
+  Repoint automations, scripts and templates, then delete the old entity.
+
+What the switch does: it writes the permission and its state is whatever the
+appliance reports. The appliance keeps the setting while another source is
+available, and switches gas back on by itself when the last source is removed
+under a standing demand for heat — [the bus model](bus.md).
+
+## 0.10: a write counts as done only once the device publishes it
+
+Until 0.9.x a write was reported as successful when the panel acknowledged the
+frame. That acknowledgement is returned for every well-formed frame, including
+one the panel has not acted on, so a setpoint could "succeed" and never move.
+
+In the 0.10 line a write is confirmed by the device that owns the parameter
+publishing the new value. One the panel has not applied within 5 s still
+returns without an error, is logged once as `is not published yet`, and is
+counted in `writes_unconfirmed` in the diagnostics download. The entity
+follows when the value arrives — the panel has been measured applying such
+writes seconds to about 13 minutes later: [known limitations](limitations.md).
+
+So a warning of that shape in the log is new in 0.10; the delay it reports was
+always there.
+
+## 0.10 needs Home Assistant 2026.11
+
+`hacs.json` moved from 2024.12.0 to 2026.11.0, and the code that supported
+older releases went with it. On Home Assistant 2026.10 or older, HACS treats
+the 0.10 line as incompatible and offers no update: stay on 0.9.x.
